@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Gives this server the sign-in of another MCP server that keeps the same kind of "oauth" settings:
+    ./copy-sign-in <the other server's settings, a JSON file> <this server's address, https://.../mcp>
+Everything is copied but the address, which has to be this server's own. Run it again when the other's people change."""
+import json, os, sys
+from pathlib import Path
+
+if len(sys.argv) != 3 or not sys.argv[2].startswith("https://") or not sys.argv[2].endswith("/mcp"):
+    sys.exit(__doc__)
+oauth = json.loads(Path(sys.argv[1]).read_text()).get("oauth") or {}
+if not oauth.get("issuer") or not oauth.get("people"):
+    sys.exit("that server has no sign-in set up yet: its oauth settings need issuer and people")
+config = Path(__file__).resolve().parent / "config"
+config.mkdir(mode=0o755, exist_ok=True)
+(config / "new").write_text(json.dumps({"oauth": {**oauth, "resource": sys.argv[2]}}, indent=2) + "\n")
+os.chmod(config / "new", 0o644)     # the server runs as nobody in particular, so it reads this as anyone
+os.replace(config / "new", config / "config.json")
+print("signed in as on the other server: %s" % ", ".join(oauth["people"].values()))

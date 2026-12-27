@@ -1,0 +1,44 @@
+name: print-mcp
+x-careful: &careful
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: local, options: { max-size: 5m, max-file: "2" } }
+x-door: &door
+  <<: *careful
+  image: docker.io/tailscale/tailscale:v1.106.6
+  tmpfs: ["/tmp:mode=1777"]
+  mem_limit: 256m
+services:
+  print:
+    <<: *careful
+    build: .
+    # A number that no account on this machine has. CUPS trusts some accounts to change its settings, by the number of
+    # whoever is at the other end of its socket, so never run this as yourself or as root.
+    user: "65532:65532"
+    tmpfs: ["/tmp:mode=1777"]
+    mem_limit: 512m
+    volumes:
+      # The folders and not the files in them, so that a restarted CUPS and a rewritten config.json are both seen.
+      - { type: bind, source: /run/cups, target: /run/cups, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: ./config, target: /config, read_only: true, bind: { create_host_path: false } }
+  door:     # the public address: a Tailscale machine of its own, whose Funnel hands everything to `print`
+    <<: *door
+    environment:
+      TS_HOSTNAME: ${PRINT_NAME:-print}
+      TS_EXTRA_ARGS: --advertise-tags=${PRINT_TAG:-tag:print}
+      TS_AUTH_ONCE: "true"
+      TS_USERSPACE: "true"
+      TS_SOCKET: /tmp/tailscaled.sock
+      TS_STATE_DIR: /state
+      TS_SERVE_CONFIG: /door/serve.json
+    volumes: ["door:/state", "./door:/door:ro"]
+  door-sign-in:     # once: docker compose run --rm door-sign-in
+    <<: *door
+    profiles: [setup]
+    restart: "no"
+    entrypoint: ["sh", "-c", "tailscaled --statedir=/state --tun=userspace-networking --socket=/tmp/s >/tmp/log 2>&1 & sleep 3; exec tailscale --socket=/tmp/s up --hostname=${PRINT_NAME:-print} --advertise-tags=${PRINT_TAG:-tag:print}"]
+    volumes: ["door:/state"]
+volumes: { door: {} }
+networks: { default: { driver_opts: { com.docker.network.bridge.name: "${PRINT_BRIDGE:-print-mcp}" } } }
